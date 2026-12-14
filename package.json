@@ -2,7 +2,7 @@
   "name": "fa-leja",
   "version": "1.0.0",
   "private": true,
-  "description": "FA LEJA messaging and WebRTC calling prototype",
+  "description": "US. private partner communication prototype",
   "scripts": {
     "start": "node server.js"
   },
@@ -10,6 +10,7 @@
     "node": ">=20"
   },
   "dependencies": {
-    "web-push": "3.6.7"
+    "web-push": "3.6.7",
+    "pg": "8.16.3"
   }
 }
