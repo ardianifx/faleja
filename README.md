@@ -17,3 +17,6 @@ Includes real-time one-to-one text messages, basic accounts with salted scrypt p
 
 ## Web push
 Set VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY as private hosting environment variables (never commit the private key). Install npm dependencies before starting. On iOS 16.4+, add to Home Screen, launch the installed web app and tap Aktivizo njoftimet. Notifications show generic text, not message content. Subscriptions use the same local JSON storage as accounts and can be lost on ephemeral hosting. Each account can keep up to ten subscriptions. Notification delivery is best effort.
+
+## Background call notifications
+A pending invitation lasts 60 seconds; tapping a push opens the app where the recipient can accept while the caller remains connected. Unanswered/cancelled invitations produce a missed call notification. Both users must have active sessions, and background recipients must have opted into web push. No native iOS CallKit or continuous background ringing. Pending calls are in memory. Sessions now last 180 days and are hashed in the local data file; the free Render filesystem remains ephemeral. PostgreSQL migration is still pending.

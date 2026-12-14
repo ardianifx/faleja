@@ -8,8 +8,15 @@ if(pushEnabled)webpush.setVapidDetails('https://fa-leja.onrender.com',pushKey,pr
 db.pushSubscriptions ||= {};
 function validSubscription(s){try{const u=new URL(s.endpoint);const h=u.hostname;return u.protocol==='https:'&&!u.port&&!u.username&&!u.password&&!u.hash&&s.endpoint.length<=2048&&(h==='fcm.googleapis.com'||h==='updates.push.services.mozilla.com'||h==='web.push.apple.com'||h.endsWith('.push.apple.com')||h==='notify.windows.com'||h.endsWith('.notify.windows.com'))&&typeof s.keys?.p256dh==='string'&&/^[A-Za-z0-9_-]{87}$/.test(s.keys.p256dh)&&typeof s.keys?.auth==='string'&&/^[A-Za-z0-9_-]{22}$/.test(s.keys.auth)}catch{return false}}
 function removeEndpoint(endpoint){for(const u of Object.keys(db.pushSubscriptions)){db.pushSubscriptions[u]=db.pushSubscriptions[u].filter(s=>s.endpoint!==endpoint)}}
-async function notifyMessage(u){if(!pushEnabled)return;const subscriptions=(db.pushSubscriptions[u]||[]).slice();await Promise.allSettled(subscriptions.map(async s=>{try{await webpush.sendNotification(s,JSON.stringify({title:'FA LEJA',body:'Ke pranuar një mesazh të ri.'}),{TTL:3600,urgency:'high',timeout:10000})}catch(e){if([404,410].includes(e.statusCode)){db.pushSubscriptions[u]=(db.pushSubscriptions[u]||[]).filter(x=>x.endpoint!==s.endpoint);try{save()}catch(err){console.error('Push cleanup failed',err.message)}}else console.warn('Push delivery error',e.statusCode||e.code||'unknown')}}))}
-const sessions=new Map(), streams=new Map();
+async function notifyMessage(u,payload={kind:'message'},ttl=3600){if(!pushEnabled)return;const subscriptions=(db.pushSubscriptions[u]||[]).slice();await Promise.allSettled(subscriptions.map(async s=>{try{await webpush.sendNotification(s,JSON.stringify(payload),{TTL:ttl,urgency:'high',timeout:10000})}catch(e){if([404,410].includes(e.statusCode)){db.pushSubscriptions[u]=(db.pushSubscriptions[u]||[]).filter(x=>x.endpoint!==s.endpoint);try{save()}catch(err){console.error('Push cleanup failed',err.message)}}else console.warn('Push delivery error',e.statusCode||e.code||'unknown')}}))}
+const streams=new Map(), calls=new Map();
+db.sessions ||= {};
+const digest=s=>crypto.createHash('sha256').update(s).digest('hex');
+const CALL_TTL=60000;
+const inviteEvent=c=>({from:c.from,type:'invite',callId:c.id,payload:{video:c.video,expiresAt:c.expiresAt}});
+const pendingCalls=u=>[...calls.values()].filter(c=>c.to===u&&c.state==='ringing'&&c.expiresAt>Date.now()).map(inviteEvent);
+function finishCall(c,missed=false){clearTimeout(c.timer);calls.delete(c.id);if(missed){send(c.from,'signal',{from:c.to,type:'hangup',callId:c.id,payload:{reason:'Nuk pati përgjigje.'}});send(c.to,'signal',{from:c.from,type:'hangup',callId:c.id,payload:{reason:'Thirrje e humbur.'}});void notifyMessage(c.to,{kind:'missed',from:c.from,callId:c.id},3600)}}
+function scheduleCall(c,delay,missed){clearTimeout(c.timer);c.timer=setTimeout(()=>finishCall(c,missed),delay);c.timer.unref?.()}
 const save=()=>{fs.writeFileSync(data+'.tmp',JSON.stringify(db),{mode:0o600});fs.renameSync(data+'.tmp',data)};
 const json=(res,status,obj)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(obj))};
 const send=(user,event,payload)=>{for(const r of streams.get(user)||[])r.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`)};
@@ -18,7 +25,7 @@ const people=u=>Object.keys(db.users).filter(x=>x!==u).map(x=>({username:x,onlin
 const name=s=>typeof s==='string'?s.trim().toLowerCase():'';
 const valid=s=>/^[a-z0-9_.-]{3,24}$/.test(s)&&!['__proto__','constructor','prototype'].includes(s);
 const token=req=>req.headers.cookie?.match(/(?:^|;\s*)fl_session=([a-f0-9]+)/)?.[1];
-const user=req=>{const s=sessions.get(token(req));return s&&s.until>Date.now()?s.user:null};
+const user=req=>{const t=token(req);const s=t?db.sessions[digest(t)]:null;return s&&s.until>Date.now()&&Object.hasOwn(db.users,s.user)?s.user:null};
 const hash=(p,s)=>crypto.scryptSync(p,s,64).toString('hex');
 async function body(req){let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>100000)throw Error('Kërkesa është shumë e madhe.')}return JSON.parse(raw||'{}')}
 const attempts=new Map();
@@ -32,15 +39,16 @@ const server=http.createServer(async(req,res)=>{try{
   if(!valid(u)||typeof pw!=='string'||pw.length<8||pw.length>128)return json(res,400,{error:'Username 3–24 karaktere; fjalëkalimi 8–128 karaktere.'});
   if(p==='/api/register'){if(Object.hasOwn(db.users,u))return json(res,409,{error:'Ky username është i zënë.'});const salt=crypto.randomBytes(16).toString('hex');db.users[u]={salt,hash:hash(pw,salt)};save();broadcast()}
   else{const record=Object.hasOwn(db.users,u)?db.users[u]:null;if(!record||!crypto.timingSafeEqual(Buffer.from(record.hash,'hex'),Buffer.from(hash(pw,record.salt),'hex')))return json(res,401,{error:'Username ose fjalëkalimi i gabuar.'})}
-  const t=crypto.randomBytes(32).toString('hex');sessions.set(t,{user:u,until:Date.now()+7*86400000});res.setHeader('Set-Cookie',`fl_session=${t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800${process.env.SECURE_COOKIE==='1'?'; Secure':''}`);return json(res,200,{username:u});
+  const t=crypto.randomBytes(32).toString('hex');for(const k of Object.keys(db.sessions))if(db.sessions[k].until<=Date.now())delete db.sessions[k];db.sessions[digest(t)]={user:u,until:Date.now()+180*86400000};save();res.setHeader('Set-Cookie',`fl_session=${t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=15552000${process.env.SECURE_COOKIE==='1'?'; Secure':''}`);return json(res,200,{username:u});
  }
  if(p.startsWith('/api/')){
   const u=user(req);if(!u)return json(res,401,{error:'Kyçu fillimisht.'});
   if(p==='/api/me'&&method==='GET')return json(res,200,{username:u,iceServers:process.env.ICE_SERVERS?JSON.parse(process.env.ICE_SERVERS):[{urls:'stun:stun.l.google.com:19302'}]});
-  if(p==='/api/logout'&&method==='POST'){sessions.delete(token(req));res.setHeader('Set-Cookie','fl_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');return json(res,200,{ok:true})}
+  if(p==='/api/logout'&&method==='POST'){delete db.sessions[digest(token(req))];save();res.setHeader('Set-Cookie','fl_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');return json(res,200,{ok:true})}
   if(p==='/api/push/key'&&method==='GET')return json(res,200,{enabled:pushEnabled,key:pushEnabled?pushKey:null});
   if(p==='/api/push/subscribe'&&method==='POST'){if(!pushEnabled)return json(res,503,{error:'Njoftimet ende nuk janë gati.'});const s=await body(req);if(!validSubscription(s))return json(res,400,{error:'Abonim i pavlefshëm për njoftime.'});removeEndpoint(s.endpoint);db.pushSubscriptions[u]=[...(db.pushSubscriptions[u]||[]).slice(-9),{endpoint:s.endpoint,keys:{p256dh:s.keys.p256dh,auth:s.keys.auth}}];save();return json(res,200,{ok:true})}
   if(p==='/api/push/unsubscribe'&&method==='POST'){const b=await body(req);db.pushSubscriptions[u]=(db.pushSubscriptions[u]||[]).filter(s=>s.endpoint!==b.endpoint);save();return json(res,200,{ok:true})}
+  if(p==='/api/calls/pending'&&method==='GET')return json(res,200,pendingCalls(u));
   if(p==='/api/people'&&method==='GET')return json(res,200,people(u));
   if(p==='/api/events'&&method==='GET'){
    res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache, no-transform','Connection':'keep-alive','X-Accel-Buffering':'no'});res.write(': connected\n\n');if(!streams.has(u))streams.set(u,new Set());streams.get(u).add(res);broadcast();const heartbeat=setInterval(()=>{if(!user(req)){res.end();return}res.write(': ping\n\n')},15000);res.on('close',()=>{clearInterval(heartbeat);streams.get(u)?.delete(res);if(!streams.get(u)?.size)streams.delete(u);broadcast()});return;
@@ -50,7 +58,26 @@ const server=http.createServer(async(req,res)=>{try{
    const b=await body(req), v=name(b.to);if(v===u||!Object.hasOwn(db.users,v))return json(res,404,{error:'Përdoruesi nuk u gjet.'});
    if(p==='/api/messages'){const t=typeof b.text==='string'?b.text.trim():'';if(!t||t.length>4000)return json(res,400,{error:'Mesazhi duhet të ketë 1–4000 karaktere.'});const m={id:crypto.randomUUID(),from:u,to:v,text:t,at:Date.now()};db.messages.push(m);save();send(u,'message',m);send(v,'message',m);void notifyMessage(v);return json(res,200,m)}
    if(!['invite','accept','reject','hangup','offer','answer','ice'].includes(b.type)||typeof b.callId!=='string'||b.callId.length>100)return json(res,400,{error:'Invalid signal'});
-   if(!streams.get(v)?.size)return json(res,409,{error:'Përdoruesi nuk është online.'});send(v,'signal',{from:u,type:b.type,callId:b.callId,payload:b.payload});return json(res,200,{ok:true});
+   const id=b.callId;
+   if(!/^[a-f0-9-]{36}$/i.test(id))return json(res,400,{error:'Invalid call ID'});
+   if(b.type==='invite'){
+    if(calls.has(id))return json(res,409,{error:'Thirrja ekziston.'});
+    if([...calls.values()].some(c=>[c.from,c.to].includes(u)||[c.from,c.to].includes(v)))return json(res,409,{error:'Njëri përdorues është në një thirrje.'});
+    if(!streams.get(v)?.size&&!(pushEnabled&&db.pushSubscriptions[v]?.length))return json(res,409,{error:'Personi nuk është online dhe nuk i ka aktivizuar njoftimet.'});
+    const c={id,from:u,to:v,video:b.payload?.video===true,state:'ringing',expiresAt:Date.now()+CALL_TTL};calls.set(id,c);scheduleCall(c,CALL_TTL,true);
+    send(v,'signal',inviteEvent(c));void notifyMessage(v,{kind:'call',from:u,video:c.video,callId:id,expiresAt:c.expiresAt},60);
+    return json(res,200,{ok:true,expiresAt:c.expiresAt});
+   }
+   const c=calls.get(id);
+   if(!c||!((c.from===u&&c.to===v)||(c.from===v&&c.to===u)))return json(res,409,{error:'Thirrja ka përfunduar.'});
+   if(b.type==='accept'){
+    if(u!==c.to||c.state!=='ringing'||Date.now()>=c.expiresAt)return json(res,409,{error:'Thirrja nuk është më aktive.'});
+    if(!streams.get(v)?.size)return json(res,409,{error:'Personi që po të telefonon nuk është më online.'});
+    c.state='accepted';scheduleCall(c,4*60*60*1000,false);
+   }else if(b.type==='reject'){if(u!==c.to||c.state!=='ringing')return json(res,409,{error:'Thirrja nuk është më aktive.'});finishCall(c)}
+   else if(b.type==='hangup'){const missed=c.state==='ringing'&&u===c.from;finishCall(c,missed)}
+   else if(c.state!=='accepted')return json(res,409,{error:'Thirrja nuk është pranuar.'});
+   send(v,'signal',{from:u,type:b.type,callId:id,payload:b.payload});return json(res,200,{ok:true});
   }
   return json(res,404,{error:'Not found'});
  }
