@@ -1,0 +1,16 @@
+# FA LEJA
+A prototype of a one-to-one messaging and WebRTC voice/video calling web app. Interface in Albanian. No npm dependencies.
+
+## Run locally
+1. Install Node.js 20 or newer.
+2. Open a terminal in this folder and run `npm start`.
+3. Open http://localhost:3000.
+4. Register two different usernames (use a normal and private browser window, or two browser profiles). Both accounts must be online for calls. Allow camera/microphone when prompted.
+
+## Deploy
+Use a Node host that supports a continuously running server and server-sent events, with HTTPS and persistent storage (set DATA_FILE to a writable persistent path). Static-only deployment and short-lived serverless functions are not suitable. Set SECURE_COOKIE=1 when served over HTTPS. PORT is set by your host. Phones must access the same HTTPS server. A web app shortcut can be added to the home screen on supported browsers; this is not an App Store package.
+
+WebRTC uses a public STUN server by default. For reliable calls across restrictive networks, configure an authenticated TURN service using ICE_SERVERS (JSON array of RTCIceServer objects). Use short-lived TURN credentials in a production deployment rather than distributing long-lived secrets.
+
+## Scope / limitations
+Includes real-time one-to-one text messages, basic accounts with salted scrypt password hashes, online presence, incoming call UI, camera/mic controls and local JSON message storage. No push notifications when closed, attachments, group calls, password recovery or end-to-end encrypted text messages. Calls use standard WebRTC transport encryption. Sessions are stored in memory and reset on restart. Accounts can discover all other registered usernames. This is a single-instance prototype, not production-hardened: before public launch add abuse controls, privacy features, proper database/session storage, encrypted-at-rest backups, and security review. Do not use for sensitive conversations until hardened.

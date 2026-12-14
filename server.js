@@ -1,0 +1,50 @@
+const http=require('node:http'), fs=require('node:fs'), path=require('node:path'), crypto=require('node:crypto');
+const root=__dirname, data=process.env.DATA_FILE||path.join(root,'data.json');
+let db={users:{},messages:[]}; if(fs.existsSync(data)) db=JSON.parse(fs.readFileSync(data,'utf8'));
+const sessions=new Map(), streams=new Map();
+const save=()=>{fs.writeFileSync(data+'.tmp',JSON.stringify(db),{mode:0o600});fs.renameSync(data+'.tmp',data)};
+const json=(res,status,obj)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(obj))};
+const send=(user,event,payload)=>{for(const r of streams.get(user)||[])r.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`)};
+const broadcast=()=>{for(const u of streams.keys())send(u,'presence',people(u))};
+const people=u=>Object.keys(db.users).filter(x=>x!==u).map(x=>({username:x,online:!!streams.get(x)?.size}));
+const name=s=>typeof s==='string'?s.trim().toLowerCase():'';
+const valid=s=>/^[a-z0-9_.-]{3,24}$/.test(s)&&!['__proto__','constructor','prototype'].includes(s);
+const token=req=>req.headers.cookie?.match(/(?:^|;\s*)fl_session=([a-f0-9]+)/)?.[1];
+const user=req=>{const s=sessions.get(token(req));return s&&s.until>Date.now()?s.user:null};
+const hash=(p,s)=>crypto.scryptSync(p,s,64).toString('hex');
+async function body(req){let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>100000)throw Error('Kërkesa është shumë e madhe.')}return JSON.parse(raw||'{}')}
+const attempts=new Map();
+const server=http.createServer(async(req,res)=>{try{
+ const url=new URL(req.url,'http://local'), p=url.pathname, method=req.method;
+ res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Permissions-Policy','camera=(self), microphone=(self)');
+ if(method==='POST'&&p.startsWith('/api/')&&!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'JSON required'});
+ if(method==='POST'&&['/api/register','/api/login'].includes(p)){
+  const ip=req.socket.remoteAddress;let a=attempts.get(ip);if(!a||a.until<Date.now())a={count:0,until:Date.now()+60000};a.count++;attempts.set(ip,a);if(a.count>30)return json(res,429,{error:'Provo përsëri pas një minute.'});
+  const b=await body(req), u=name(b.username), pw=b.password;
+  if(!valid(u)||typeof pw!=='string'||pw.length<8||pw.length>128)return json(res,400,{error:'Username 3–24 karaktere; fjalëkalimi 8–128 karaktere.'});
+  if(p==='/api/register'){if(Object.hasOwn(db.users,u))return json(res,409,{error:'Ky username është i zënë.'});const salt=crypto.randomBytes(16).toString('hex');db.users[u]={salt,hash:hash(pw,salt)};save();broadcast()}
+  else{const record=Object.hasOwn(db.users,u)?db.users[u]:null;if(!record||!crypto.timingSafeEqual(Buffer.from(record.hash,'hex'),Buffer.from(hash(pw,record.salt),'hex')))return json(res,401,{error:'Username ose fjalëkalimi i gabuar.'})}
+  const t=crypto.randomBytes(32).toString('hex');sessions.set(t,{user:u,until:Date.now()+7*86400000});res.setHeader('Set-Cookie',`fl_session=${t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800${process.env.SECURE_COOKIE==='1'?'; Secure':''}`);return json(res,200,{username:u});
+ }
+ if(p.startsWith('/api/')){
+  const u=user(req);if(!u)return json(res,401,{error:'Kyçu fillimisht.'});
+  if(p==='/api/me'&&method==='GET')return json(res,200,{username:u,iceServers:process.env.ICE_SERVERS?JSON.parse(process.env.ICE_SERVERS):[{urls:'stun:stun.l.google.com:19302'}]});
+  if(p==='/api/logout'&&method==='POST'){sessions.delete(token(req));res.setHeader('Set-Cookie','fl_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');return json(res,200,{ok:true})}
+  if(p==='/api/people'&&method==='GET')return json(res,200,people(u));
+  if(p==='/api/events'&&method==='GET'){
+   res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache, no-transform','Connection':'keep-alive','X-Accel-Buffering':'no'});res.write(': connected\n\n');if(!streams.has(u))streams.set(u,new Set());streams.get(u).add(res);broadcast();const heartbeat=setInterval(()=>{if(!user(req)){res.end();return}res.write(': ping\n\n')},15000);res.on('close',()=>{clearInterval(heartbeat);streams.get(u)?.delete(res);if(!streams.get(u)?.size)streams.delete(u);broadcast()});return;
+  }
+  if(p==='/api/messages'&&method==='GET'){const v=name(url.searchParams.get('with'));return json(res,200,db.messages.filter(m=>(m.from===u&&m.to===v)||(m.from===v&&m.to===u)).slice(-500))}
+  if(method==='POST'&&['/api/messages','/api/signal'].includes(p)){
+   const b=await body(req), v=name(b.to);if(v===u||!Object.hasOwn(db.users,v))return json(res,404,{error:'Përdoruesi nuk u gjet.'});
+   if(p==='/api/messages'){const t=typeof b.text==='string'?b.text.trim():'';if(!t||t.length>4000)return json(res,400,{error:'Mesazhi duhet të ketë 1–4000 karaktere.'});const m={id:crypto.randomUUID(),from:u,to:v,text:t,at:Date.now()};db.messages.push(m);save();send(u,'message',m);send(v,'message',m);return json(res,200,m)}
+   if(!['invite','accept','reject','hangup','offer','answer','ice'].includes(b.type)||typeof b.callId!=='string'||b.callId.length>100)return json(res,400,{error:'Invalid signal'});
+   if(!streams.get(v)?.size)return json(res,409,{error:'Përdoruesi nuk është online.'});send(v,'signal',{from:u,type:b.type,callId:b.callId,payload:b.payload});return json(res,200,{ok:true});
+  }
+  return json(res,404,{error:'Not found'});
+ }
+ if(method!=='GET')return json(res,405,{error:'Method not allowed'});
+ const file={'/':'index.html','/app.js':'app.js','/style.css':'style.css','/manifest.webmanifest':'manifest.webmanifest','/icon.svg':'icon.svg'}[p];if(!file)return json(res,404,{error:'Not found'});
+ const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.webmanifest':'application/manifest+json'};res.writeHead(200,{'Content-Type':mime[path.extname(file)]});fs.createReadStream(path.join(root,'public',file)).pipe(res);
+ }catch(e){if(!res.headersSent)json(res,400,{error:'Kërkesa nuk mund të përpunohet.'});else res.end();console.error(e.message)}});
+server.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('FA LEJA: http://localhost:'+(process.env.PORT||3000)));
