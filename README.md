@@ -23,3 +23,6 @@ A pending invitation lasts 60 seconds; tapping a push opens the app where the re
 
 ## US. redesign
 US. adds a home dashboard, partner invitation codes (15-minute expiration), shared day counter, shared dated events and Miss You messages/push. The couple endpoints authorize access only to the two paired accounts. Existing user search/chat remains available; pairing does not yet restrict ordinary chat. Memories is a clearly labeled placeholder; media uploads and voice messages are not implemented. Data continues to use the ephemeral local file on free Render until the database is connected. Existing notifications/calls remain web-based, not native CallKit.
+
+## Private partner media
+Partner pairing is now required for chat, calls, media and shared album. Media files are served only after authenticated membership checks; they are not public static assets. Uploads accept selected raster image, video and audio formats, are capped at 12 MB each, 100 MB per pair and 300 MB total. Voice recording is capped at 60 seconds. Files live in private-media (or MEDIA_DIR) outside the static routes. Both media files and metadata remain ephemeral on free Render until durable storage is attached. No end-to-end encryption; do not upload sensitive media to this prototype. Album owners can delete their own uploads.

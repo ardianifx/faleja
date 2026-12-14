@@ -6,7 +6,8 @@ const pushKey=process.env.VAPID_PUBLIC_KEY||'';
 const pushEnabled=!!(pushKey&&process.env.VAPID_PRIVATE_KEY);
 if(pushEnabled)webpush.setVapidDetails('https://fa-leja.onrender.com',pushKey,process.env.VAPID_PRIVATE_KEY);
 db.pushSubscriptions ||= {};
-db.couples ||= {};db.pairInvites ||= {};
+db.couples ||= {};db.pairInvites ||= {};db.media ||= {};
+const mediaDir=process.env.MEDIA_DIR||path.join(path.dirname(data),'private-media');fs.mkdirSync(mediaDir,{recursive:true,mode:0o700});
 const coupleOf=u=>Object.values(db.couples).find(c=>c.members.includes(u));
 const coupleData=u=>{const c=coupleOf(u);return c?{partner:c.members.find(x=>x!==u),since:c.since||'',events:c.events||[]}:null};
 function validSubscription(s){try{const u=new URL(s.endpoint);const h=u.hostname;return u.protocol==='https:'&&!u.port&&!u.username&&!u.password&&!u.hash&&s.endpoint.length<=2048&&(h==='fcm.googleapis.com'||h==='updates.push.services.mozilla.com'||h==='web.push.apple.com'||h.endsWith('.push.apple.com')||h==='notify.windows.com'||h.endsWith('.notify.windows.com'))&&typeof s.keys?.p256dh==='string'&&/^[A-Za-z0-9_-]{87}$/.test(s.keys.p256dh)&&typeof s.keys?.auth==='string'&&/^[A-Za-z0-9_-]{22}$/.test(s.keys.auth)}catch{return false}}
@@ -24,18 +25,24 @@ const save=()=>{fs.writeFileSync(data+'.tmp',JSON.stringify(db),{mode:0o600});fs
 const json=(res,status,obj)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(obj))};
 const send=(user,event,payload)=>{for(const r of streams.get(user)||[])r.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`)};
 const broadcast=()=>{for(const u of streams.keys())send(u,'presence',people(u))};
-const people=u=>Object.keys(db.users).filter(x=>x!==u).map(x=>({username:x,online:!!streams.get(x)?.size}));
+const people=u=>{const v=coupleData(u)?.partner;return v?[{username:v,online:!!streams.get(v)?.size}]:[]};
 const name=s=>typeof s==='string'?s.trim().toLowerCase():'';
 const valid=s=>/^[a-z0-9_.-]{3,24}$/.test(s)&&!['__proto__','constructor','prototype'].includes(s);
 const token=req=>req.headers.cookie?.match(/(?:^|;\s*)fl_session=([a-f0-9]+)/)?.[1];
 const user=req=>{const t=token(req);const s=t?db.sessions[digest(t)]:null;return s&&s.until>Date.now()&&Object.hasOwn(db.users,s.user)?s.user:null};
 const hash=(p,s)=>crypto.scryptSync(p,s,64).toString('hex');
 async function body(req){let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>100000)throw Error('Kërkesa është shumë e madhe.')}return JSON.parse(raw||'{}')}
+const MEDIA_MAX=12*1024*1024, MEDIA_TOTAL=300*1024*1024, MEDIA_PAIR=100*1024*1024;
+const mediaTypes=new Set(['image/jpeg','image/png','image/webp','image/gif','video/mp4','video/webm','video/quicktime','audio/mp4','audio/webm','audio/ogg','audio/mpeg','audio/wav','audio/x-wav']);
+function mediaSignature(b,type){if(b.length<12)return false;const head=b.subarray(0,12);if(type==='image/jpeg')return head[0]===255&&head[1]===216&&head[2]===255;if(type==='image/png')return head.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'));if(type==='image/gif')return /^GIF8[79]a/.test(head.toString('ascii'));if(type==='image/webp')return head.toString('ascii',0,4)==='RIFF'&&head.toString('ascii',8,12)==='WEBP';if(type.endsWith('/webm'))return head.readUInt32BE(0)===0x1a45dfa3;if(['video/mp4','audio/mp4','video/quicktime'].includes(type))return head.toString('ascii',4,8)==='ftyp';if(type==='audio/ogg')return head.toString('ascii',0,4)==='OggS';if(type==='audio/mpeg')return head.toString('ascii',0,3)==='ID3'||(head[0]===255&&(head[1]&224)===224);if(['audio/wav','audio/x-wav'].includes(type))return head.toString('ascii',0,4)==='RIFF'&&head.toString('ascii',8,12)==='WAVE';return false}
+async function readMedia(req){const parts=[];let total=0,tooBig=false;for await(const chunk of req){total+=chunk.length;if(total>MEDIA_MAX){tooBig=true;continue}parts.push(chunk)}return tooBig?null:Buffer.concat(parts)}
+const mediaInfo=m=>({id:m.id,type:m.type,kind:m.type.split('/')[0],at:m.at,owner:m.owner,caption:m.caption||''});
+function serveMedia(req,res,m){const loc=path.join(mediaDir,m.id);if(!fs.existsSync(loc))return json(res,404,{error:'This file is no longer available.'});const size=fs.statSync(loc).size;const headers={'Content-Type':m.type,'Cache-Control':'private, no-store','Accept-Ranges':'bytes','Content-Disposition':'inline','X-Content-Type-Options':'nosniff'};let start=0,end=size-1;const range=req.headers.range;if(range){const r=/^bytes=(\d*)-(\d*)$/.exec(range);if(!r||(!r[1]&&!r[2])){res.writeHead(416,{'Content-Range':'bytes */'+size});return res.end()}if(!r[1]){start=Math.max(0,size-Number(r[2]))}else{start=Number(r[1]);if(r[2])end=Math.min(end,Number(r[2]))}if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||start>end||start>=size){res.writeHead(416,{'Content-Range':'bytes */'+size});return res.end()}headers['Content-Range']='bytes '+start+'-'+end+'/'+size}headers['Content-Length']=end-start+1;res.writeHead(range?206:200,headers);const read=fs.createReadStream(loc,{start,end});read.on('error',()=>res.destroy());res.on('close',()=>read.destroy());read.pipe(res)}
 const attempts=new Map();
 const server=http.createServer(async(req,res)=>{try{
  const url=new URL(req.url,'http://local'), p=url.pathname, method=req.method;
  res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Permissions-Policy','camera=(self), microphone=(self)');
- if(method==='POST'&&p.startsWith('/api/')&&!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'JSON required'});
+ if(method==='POST'&&p.startsWith('/api/')&&p!=='/api/media/upload'&&!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'JSON required'});
  if(method==='POST'&&['/api/register','/api/login'].includes(p)){
   const ip=req.socket.remoteAddress;let a=attempts.get(ip);if(!a||a.until<Date.now())a={count:0,until:Date.now()+60000};a.count++;attempts.set(ip,a);if(a.count>30)return json(res,429,{error:'Provo përsëri pas një minute.'});
   const b=await body(req), u=name(b.username), pw=b.password;
@@ -52,9 +59,24 @@ const server=http.createServer(async(req,res)=>{try{
   if(p==='/api/push/subscribe'&&method==='POST'){if(!pushEnabled)return json(res,503,{error:'Njoftimet ende nuk janë gati.'});const s=await body(req);if(!validSubscription(s))return json(res,400,{error:'Abonim i pavlefshëm për njoftime.'});removeEndpoint(s.endpoint);db.pushSubscriptions[u]=[...(db.pushSubscriptions[u]||[]).slice(-9),{endpoint:s.endpoint,keys:{p256dh:s.keys.p256dh,auth:s.keys.auth}}];save();return json(res,200,{ok:true})}
   if(p==='/api/push/unsubscribe'&&method==='POST'){const b=await body(req);db.pushSubscriptions[u]=(db.pushSubscriptions[u]||[]).filter(s=>s.endpoint!==b.endpoint);save();return json(res,200,{ok:true})}
   if(p==='/api/calls/pending'&&method==='GET')return json(res,200,pendingCalls(u));
+  if(p==='/api/media/upload'&&method==='POST'){
+   const c=coupleOf(u),v=coupleData(u)?.partner;if(!c||!v)return json(res,403,{error:'Connect with your partner first.'});
+   const scope=url.searchParams.get('scope'),type=(req.headers['content-type']||'').split(';')[0].toLowerCase();
+   if(!['chat','album'].includes(scope)||!mediaTypes.has(type)||(scope==='album'&&type.startsWith('audio/')))return json(res,415,{error:'Unsupported media format.'});
+   if(Number(req.headers['content-length'])>MEDIA_MAX)return json(res,413,{error:'Maximum file size is 12 MB.'});
+   const buf=await readMedia(req);if(!buf)return json(res,413,{error:'Maximum file size is 12 MB.'});if(!mediaSignature(buf,type))return json(res,415,{error:'The file format could not be verified.'});
+   if(coupleOf(u)!==c)return json(res,403,{error:'Connect with your partner first.'});
+   const all=Object.values(db.media);if(all.reduce((n,m)=>n+m.size,0)+buf.length>MEDIA_TOTAL||all.filter(m=>m.members.includes(u)).reduce((n,m)=>n+m.size,0)+buf.length>MEDIA_PAIR)return json(res,413,{error:'Media storage limit reached.'});
+   const id=crypto.randomUUID(),m={id,type,size:buf.length,owner:u,members:[u,v],scope,at:Date.now()};fs.writeFileSync(path.join(mediaDir,id),buf,{mode:0o600,flag:'wx'});db.media[id]=m;
+   if(scope==='chat'){const message={id:crypto.randomUUID(),from:u,to:v,text:'',media:mediaInfo(m),at:m.at};db.messages.push(message);save();send(u,'message',message);send(v,'message',message);void notifyMessage(v);return json(res,200,{message})}
+   c.memories ||= [];c.memories.push(id);save();send(v,'couple',{updated:true});return json(res,200,{media:mediaInfo(m)});
+  }
+  if(p==='/api/memories'&&method==='GET'){const c=coupleOf(u);return json(res,200,(c?.memories||[]).map(id=>db.media[id]).filter(m=>m&&m.members.includes(u)).map(mediaInfo).reverse())}
+  if(/^\/api\/media\/[a-f0-9-]{36}$/.test(p)&&method==='GET'){const id=p.split('/').pop(),m=db.media[id];if(!m||!m.members.includes(u)||!m.members.includes(coupleData(u)?.partner))return json(res,404,{error:'File not found.'});return serveMedia(req,res,m)}
+  if(p==='/api/memories/delete'&&method==='POST'){const c=coupleOf(u);const b=await body(req),m=db.media[b.id];if(!c||!m||m.owner!==u||m.scope!=='album'||!c.memories?.includes(m.id))return json(res,404,{error:'Memory not found.'});c.memories=c.memories.filter(id=>id!==m.id);delete db.media[m.id];save();try{fs.unlinkSync(path.join(mediaDir,m.id))}catch{}send(coupleData(u).partner,'couple',{updated:true});return json(res,200,{ok:true})}
   if(p==='/api/couple'&&method==='GET')return json(res,200,{couple:coupleData(u)});
   if(p==='/api/couple/invite'&&method==='POST'){if(coupleOf(u))return json(res,409,{error:'You are already connected.'});for(const k of Object.keys(db.pairInvites))if(db.pairInvites[k].user===u||db.pairInvites[k].until<Date.now())delete db.pairInvites[k];const code=crypto.randomBytes(8).toString('hex').toUpperCase();db.pairInvites[digest(code)]={user:u,until:Date.now()+15*60000};save();return json(res,200,{code})}
-  if(p==='/api/couple/connect'&&method==='POST'){const b=await body(req);const code=typeof b.code==='string'?b.code.trim().toUpperCase():'';if(!/^[A-F0-9]{16}$/.test(code))return json(res,400,{error:'Invalid invite code.'});const key=digest(code),invite=db.pairInvites[key];if(!invite||invite.until<Date.now()||invite.user===u||!Object.hasOwn(db.users,invite.user))return json(res,400,{error:'Invalid or expired invite.'});if(coupleOf(u)||coupleOf(invite.user))return json(res,409,{error:'One account is already connected.'});const c={members:[u,invite.user],since:'',events:[]};db.couples[crypto.randomUUID()]=c;delete db.pairInvites[key];save();send(invite.user,'couple',{updated:true});return json(res,200,{couple:coupleData(u)})}
+  if(p==='/api/couple/connect'&&method==='POST'){const b=await body(req);const code=typeof b.code==='string'?b.code.trim().toUpperCase():'';if(!/^[A-F0-9]{16}$/.test(code))return json(res,400,{error:'Invalid invite code.'});const key=digest(code),invite=db.pairInvites[key];if(!invite||invite.until<Date.now()||invite.user===u||!Object.hasOwn(db.users,invite.user))return json(res,400,{error:'Invalid or expired invite.'});if(coupleOf(u)||coupleOf(invite.user))return json(res,409,{error:'One account is already connected.'});const c={members:[u,invite.user],since:'',events:[]};db.couples[crypto.randomUUID()]=c;delete db.pairInvites[key];save();send(invite.user,'couple',{updated:true});broadcast();return json(res,200,{couple:coupleData(u)})}
   if(p.startsWith('/api/couple/')&&method==='POST'){
    const c=coupleOf(u);if(!c)return json(res,409,{error:'Connect with your partner first.'});const partner=c.members.find(x=>x!==u);
    if(p==='/api/couple/since'){const b=await body(req);if(typeof b.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(b.date)||!Number.isFinite(Date.parse(b.date))||b.date>new Date().toISOString().slice(0,10))return json(res,400,{error:'Choose a valid date.'});c.since=b.date;save();send(partner,'couple',{updated:true});return json(res,200,{couple:coupleData(u)})}
@@ -65,9 +87,9 @@ const server=http.createServer(async(req,res)=>{try{
   if(p==='/api/events'&&method==='GET'){
    res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache, no-transform','Connection':'keep-alive','X-Accel-Buffering':'no'});res.write(': connected\n\n');if(!streams.has(u))streams.set(u,new Set());streams.get(u).add(res);broadcast();const heartbeat=setInterval(()=>{if(!user(req)){res.end();return}res.write(': ping\n\n')},15000);res.on('close',()=>{clearInterval(heartbeat);streams.get(u)?.delete(res);if(!streams.get(u)?.size)streams.delete(u);broadcast()});return;
   }
-  if(p==='/api/messages'&&method==='GET'){const v=name(url.searchParams.get('with'));return json(res,200,db.messages.filter(m=>(m.from===u&&m.to===v)||(m.from===v&&m.to===u)).slice(-500))}
+  if(p==='/api/messages'&&method==='GET'){const v=name(url.searchParams.get('with'));if(coupleData(u)?.partner!==v)return json(res,403,{error:'Connect with your partner first.'});return json(res,200,db.messages.filter(m=>(m.from===u&&m.to===v)||(m.from===v&&m.to===u)).slice(-500))}
   if(method==='POST'&&['/api/messages','/api/signal'].includes(p)){
-   const b=await body(req), v=name(b.to);if(v===u||!Object.hasOwn(db.users,v))return json(res,404,{error:'Përdoruesi nuk u gjet.'});
+   const b=await body(req), v=name(b.to);if(v===u||!Object.hasOwn(db.users,v)||coupleData(u)?.partner!==v)return json(res,403,{error:'Connect with your partner first.'});
    if(p==='/api/messages'){const t=typeof b.text==='string'?b.text.trim():'';if(!t||t.length>4000)return json(res,400,{error:'Mesazhi duhet të ketë 1–4000 karaktere.'});const m={id:crypto.randomUUID(),from:u,to:v,text:t,at:Date.now()};db.messages.push(m);save();send(u,'message',m);send(v,'message',m);void notifyMessage(v);return json(res,200,m)}
    if(!['invite','accept','reject','hangup','offer','answer','ice'].includes(b.type)||typeof b.callId!=='string'||b.callId.length>100)return json(res,400,{error:'Invalid signal'});
    const id=b.callId;
