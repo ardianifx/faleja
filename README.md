@@ -20,3 +20,6 @@ Set VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY as private hosting environment variab
 
 ## Background call notifications
 A pending invitation lasts 60 seconds; tapping a push opens the app where the recipient can accept while the caller remains connected. Unanswered/cancelled invitations produce a missed call notification. Both users must have active sessions, and background recipients must have opted into web push. No native iOS CallKit or continuous background ringing. Pending calls are in memory. Sessions now last 180 days and are hashed in the local data file; the free Render filesystem remains ephemeral. PostgreSQL migration is still pending.
+
+## US. redesign
+US. adds a home dashboard, partner invitation codes (15-minute expiration), shared day counter, shared dated events and Miss You messages/push. The couple endpoints authorize access only to the two paired accounts. Existing user search/chat remains available; pairing does not yet restrict ordinary chat. Memories is a clearly labeled placeholder; media uploads and voice messages are not implemented. Data continues to use the ephemeral local file on free Render until the database is connected. Existing notifications/calls remain web-based, not native CallKit.
