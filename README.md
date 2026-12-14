@@ -14,3 +14,6 @@ WebRTC uses a public STUN server by default. For reliable calls across restricti
 
 ## Scope / limitations
 Includes real-time one-to-one text messages, basic accounts with salted scrypt password hashes, online presence, incoming call UI, camera/mic controls and local JSON message storage. No push notifications when closed, attachments, group calls, password recovery or end-to-end encrypted text messages. Calls use standard WebRTC transport encryption. Sessions are stored in memory and reset on restart. Accounts can discover all other registered usernames. This is a single-instance prototype, not production-hardened: before public launch add abuse controls, privacy features, proper database/session storage, encrypted-at-rest backups, and security review. Do not use for sensitive conversations until hardened.
+
+## Web push
+Set VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY as private hosting environment variables (never commit the private key). Install npm dependencies before starting. On iOS 16.4+, add to Home Screen, launch the installed web app and tap Aktivizo njoftimet. Notifications show generic text, not message content. Subscriptions use the same local JSON storage as accounts and can be lost on ephemeral hosting. Each account can keep up to ten subscriptions. Notification delivery is best effort.
