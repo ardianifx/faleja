@@ -1,0 +1,1 @@
+{"name":"fa-leja","version":"1.0.0","private":true,"description":"FA LEJA messaging and WebRTC calling prototype","scripts":{"start":"node server.js"},"engines":{"node":">=20"}}
