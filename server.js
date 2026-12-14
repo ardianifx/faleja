@@ -44,7 +44,8 @@ async function initialize(){
 const json=(res,status,obj)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(obj))};
 const send=(user,event,payload)=>{for(const r of streams.get(user)||[])r.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`)};
 const broadcast=()=>{for(const u of streams.keys())send(u,'presence',people(u))};
-const people=u=>{const v=coupleData(u)?.partner;return v?[{username:v,online:!!streams.get(v)?.size}]:[]};
+const avatarVersion=u=>db.users[u]?.avatar?.version||null;
+const people=u=>{const v=coupleData(u)?.partner;return v?[{username:v,online:!!streams.get(v)?.size,avatarVersion:avatarVersion(v)}]:[]};
 const name=s=>typeof s==='string'?s.trim().toLowerCase():'';
 const valid=s=>/^[a-z0-9_.-]{3,24}$/.test(s)&&!['__proto__','constructor','prototype'].includes(s);
 const token=req=>req.headers.cookie?.match(/(?:^|;\s*)fl_session=([a-f0-9]+)/)?.[1];
@@ -73,7 +74,20 @@ const server=http.createServer(async(req,res)=>{try{
  }
  if(p.startsWith('/api/')){
   const u=user(req);if(!u)return json(res,401,{error:'Kyçu fillimisht.'});
-  if(p==='/api/me'&&method==='GET')return json(res,200,{username:u,iceServers:process.env.ICE_SERVERS?JSON.parse(process.env.ICE_SERVERS):[{urls:'stun:stun.l.google.com:19302'}]});
+  if(p==='/api/me'&&method==='GET')return json(res,200,{username:u,avatarVersion:avatarVersion(u),iceServers:process.env.ICE_SERVERS?JSON.parse(process.env.ICE_SERVERS):[{urls:'stun:stun.l.google.com:19302'}]});
+  if(p==='/api/profile/photo'&&method==='POST'){
+   const b=await body(req);if(typeof b.photo!=='string'||b.photo.length>90000||!/^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(b.photo))return json(res,400,{error:'Fotografia nuk është e vlefshme.'});
+   const bytes=Buffer.from(b.photo,'base64');if(bytes.length>65536||!mediaSignature(bytes,'image/jpeg')||bytes[bytes.length-2]!==255||bytes[bytes.length-1]!==217)return json(res,400,{error:'Zgjidh një fotografi tjetër.'});
+   const used=Object.entries(db.users).reduce((sum,[key,r])=>sum+(key===u?0:(r.avatar?.data?.length||0)),0);
+   if(used+b.photo.length>12*1024*1024)return json(res,413,{error:'Kufiri i fotografive të profilit është arritur.'});
+   db.users[u].avatar={version:crypto.randomUUID(),data:b.photo};await save();broadcast();return json(res,200,{avatarVersion:avatarVersion(u)});
+  }
+  if(p==='/api/profile/photo/remove'&&method==='POST'){delete db.users[u].avatar;await save();broadcast();return json(res,200,{avatarVersion:null})}
+  if(p==='/api/profile/photo'&&method==='GET'){
+   const target=name(url.searchParams.get('user'));if(!valid(target)||(target!==u&&coupleData(u)?.partner!==target))return json(res,404,{error:'Fotografia nuk u gjet.'});
+   const avatar=db.users[target]?.avatar;if(!avatar||avatar.version!==url.searchParams.get('v'))return json(res,404,{error:'Fotografia nuk u gjet.'});
+   const bytes=Buffer.from(avatar.data,'base64');res.writeHead(200,{'Content-Type':'image/jpeg','Content-Length':bytes.length,'Cache-Control':'private, no-store','Content-Disposition':'inline'});return res.end(bytes);
+  }
   if(p==='/api/logout'&&method==='POST'){delete db.sessions[digest(token(req))];await save();res.setHeader('Set-Cookie','fl_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');return json(res,200,{ok:true})}
   if(p==='/api/push/key'&&method==='GET')return json(res,200,{enabled:pushEnabled,key:pushEnabled?pushKey:null});
   if(p==='/api/push/subscribe'&&method==='POST'){if(!pushEnabled)return json(res,503,{error:'Njoftimet ende nuk janë gati.'});const s=await body(req);if(!validSubscription(s))return json(res,400,{error:'Abonim i pavlefshëm për njoftime.'});removeEndpoint(s.endpoint);db.pushSubscriptions[u]=[...(db.pushSubscriptions[u]||[]).slice(-9),{endpoint:s.endpoint,keys:{p256dh:s.keys.p256dh,auth:s.keys.auth}}];await save();return json(res,200,{ok:true})}
