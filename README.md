@@ -17,3 +17,6 @@ Includes real-time one-to-one text messages, basic accounts with salted scrypt p
 
 ## Web push
 Set VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY as private hosting environment variables (never commit the private key). Install npm dependencies before starting. On iOS 16.4+, add to Home Screen, launch the installed web app and tap Aktivizo njoftimet. Notifications show generic text, not message content. Subscriptions use the same local JSON storage as accounts and can be lost on ephemeral hosting. Each account can keep up to ten subscriptions. Notification delivery is best effort.
+
+## Persistent accounts
+Set DATABASE_URL privately in Render before deploying this branch. PostgreSQL stores accounts, messages, subscriptions and hashed session tokens. Username and password remain required for new sign-ins. Sessions last up to 180 days. Render startup refuses ephemeral fallback. Existing files are imported only if present during first initialization. Free database expires; migrate or export before expiration.
