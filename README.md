@@ -35,3 +35,5 @@ Message notifications include sender and message ID (not private message text); 
 Local video preview is draggable within the video stage using touch or mouse. A tap still toggles expanded preview; its position is restored when reduced, and clamped on orientation changes. The position resets when a new call begins.
 
 Camera switching uses WebRTC replaceTrack after connection; the rear camera is not mirrored. Expanding self view displays the partner in a separate muted preview to avoid doubled audio. A synthesized short chime plays for received messages and incoming calls only while the app is visible and audio has been unlocked by a user gesture. Custom background push sound is not supported by Web Push on iOS.
+
+Connected video calls now offer a Picture-in-Picture button for the remote video, using WebKit or the standard API where supported. It must be initiated by a user gesture. iOS installed Home Screen web apps may reject PiP; camera/background capture and automatic entry depend on OS/browser, not the web app. Foreground resume attempts video playback without silently re-enabling disabled tracks.

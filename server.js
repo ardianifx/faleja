@@ -61,7 +61,7 @@ const attempts=new Map();
 const server=http.createServer(async(req,res)=>{try{
  const url=new URL(req.url,'http://local'), p=url.pathname, method=req.method;
  if(storageFailed)return json(res,503,{error:'Ruajtja nuk është e disponueshme. Provo përsëri më vonë.'});
- res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Permissions-Policy','camera=(self), microphone=(self)');
+ res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Permissions-Policy','camera=(self), microphone=(self), picture-in-picture=(self)');
  if(method==='POST'&&p.startsWith('/api/')&&p!=='/api/media/upload'&&!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'Kërkohet formati JSON.'});
  if(method==='POST'&&['/api/register','/api/login'].includes(p)){
   const ip=req.socket.remoteAddress;let a=attempts.get(ip);if(!a||a.until<Date.now())a={count:0,until:Date.now()+60000};a.count++;attempts.set(ip,a);if(a.count>30)return json(res,429,{error:'Provo përsëri pas një minute.'});
