@@ -39,3 +39,8 @@ body{background:radial-gradient(ellipse at 50% 0%,#49202d,transparent 55%),#190d
 #callOverlay.video-mode:not(.self-large) .video-stage #localPreview.positioned,#callOverlay.video-mode.self-large .video-stage #remotePreview.positioned{left:var(--preview-x);top:var(--preview-y);right:auto;bottom:auto}
 #callOverlay.video-mode.self-large .video-stage #localPreview{inset:0;width:100%;height:100%;aspect-ratio:auto;border:0;border-radius:0;box-shadow:none;z-index:2}
 @media(max-width:380px){#callOverlay.video-mode .call-actions{gap:10px}}
+
+/* Mirror both remote video views; leave layout and call controls unchanged. */
+#callOverlay.video-mode #remoteVideo,#callOverlay.video-mode #remotePreview #remoteSmallVideo{-webkit-transform:scaleX(-1);transform:scaleX(-1)}
+#callOverlay.video-mode #localPreview #localVideo:not(.rear-camera){-webkit-transform:scaleX(-1);transform:scaleX(-1)}
+#callOverlay.video-mode #localPreview #localVideo.rear-camera{-webkit-transform:none;transform:none}

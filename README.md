@@ -41,3 +41,5 @@ Connected video calls now offer a Picture-in-Picture button for the remote video
 Profile photos are centered square JPEGs compressed on-device (at most 64 KiB each), stored in the private persistent user record. The photo endpoint allows only its owner or their paired partner, with a versioned URL and no-store response. Users may replace or remove photos without re-registering. Total encoded profile photo storage is capped at 12 MiB.
 
 Video layout now fills the available viewport edge to edge, with a transparent status/timer overlay and floating controls. The two top-right buttons have been removed. Double-tap the main remote video to request system Picture-in-Picture on supported browsers; a single tap restores the call controls. System status areas and iOS background limitations still depend on the OS.
+
+Remote video is displayed horizontally mirrored in both large and small views. The local front-camera preview remains mirrored; the local rear-camera preview remains natural. Display transforms do not change transmitted media or native system PiP rendering.
