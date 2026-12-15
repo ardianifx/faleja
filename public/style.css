@@ -19,3 +19,23 @@ body{background:radial-gradient(ellipse at 50% 0%,#49202d,transparent 55%),#190d
 .call-top .call-window-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}.call-top .call-window-actions .call-icon[aria-pressed=true]{background:#f1d9df;color:#391924}@media(max-width:380px){.call-top{gap:6px}.call-top .call-window-actions{gap:5px}.call-top .call-icon{width:35px;height:35px}.call-top time{font-size:14px}}
 
 .avatar{overflow:hidden;flex-shrink:0;position:relative}.avatar img{display:block;width:100%;height:100%;object-fit:cover;border-radius:inherit}.profile-edit{align-items:center;gap:16px}.profile-edit .avatar-edit{position:relative;flex-shrink:0;background:none;padding:0;border-radius:50%;width:74px;height:74px}.profile-edit .avatar-edit .avatar{display:grid;place-items:center;width:74px;height:74px;font-size:23px}.avatar-edit-icon{position:absolute;right:-3px;bottom:-2px;width:27px;height:27px;display:grid;place-items:center;border-radius:50%;background:#edafbd;color:#442330;border:2px solid #3d222c}.avatar-edit-icon svg{width:15px;height:15px}.profile-edit .profile-info{display:grid;gap:6px;min-width:0;flex:1}.profile-text-button{background:none;color:#f3b7c5;padding:4px 0;text-align:left;font-size:12px;text-decoration:underline;justify-self:start}.profile-text-button.remove-photo{color:#cfacb7}.profile-text-button:disabled,.avatar-edit:disabled{opacity:.5}
+
+/* Edge-to-edge video: the picture fills the entire app viewport; all controls float above it. */
+#callOverlay.video-mode{position:fixed;inset:0;width:100%;height:100%;padding:0;margin:0;display:block;background:#000;overflow:hidden}
+#callOverlay.video-mode .call-panel{position:absolute;inset:0;width:100%;height:100%;min-width:0;min-height:0;max-width:none;max-height:none;padding:0;margin:0;border:0;border-radius:0;background:#000;overflow:hidden}
+#callOverlay.video-mode .video-stage{position:absolute;inset:0;width:100%;height:100%;min-height:0;max-height:none;display:block;background:#000;overflow:hidden;z-index:1}
+#callOverlay.video-mode #remoteVideo{position:absolute;inset:0;width:100%;height:100%;min-width:0;min-height:0;max-width:none;max-height:none;object-fit:cover;object-position:center;display:block;background:#000;border:0;border-radius:0;touch-action:manipulation}
+#callOverlay.video-mode .call-identity{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+#callOverlay.video-mode .call-top{position:absolute;inset:0 0 auto;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;z-index:4;background:transparent;border:0;padding:calc(env(safe-area-inset-top,0px) + 12px) 16px 12px;color:#fff;text-shadow:0 1px 4px #000,0 2px 8px #000;pointer-events:none}
+#callOverlay.video-mode .call-top time{grid-column:2;justify-self:center;color:#fff}
+#callOverlay.video-mode .call-actions{position:absolute;inset:auto 0 0;z-index:4;background:transparent;border:0;padding:12px 14px calc(env(safe-area-inset-bottom,0px) + 18px);gap:12px;pointer-events:none}
+#callOverlay.video-mode .call-actions .action{pointer-events:auto;background:#2b2028c9;border:1px solid #ffffff35;box-shadow:0 3px 15px #0004}
+#callOverlay.video-mode .call-actions .end{background:#e74963}
+#callOverlay.video-mode .call-actions .accept{background:#b1dfa6;color:#202f19}
+#callOverlay.video-mode .call-actions .is-off{background:#f1d9df;color:#391924}
+#callOverlay.video-mode.controls-hidden .call-actions .action{pointer-events:none}
+#callOverlay.video-mode .video-stage #localPreview,#callOverlay.video-mode .video-stage #remotePreview{top:calc(env(safe-area-inset-top,0px) + 65px);right:12px;bottom:auto;width:clamp(84px,28vw,154px);height:auto;aspect-ratio:3/4;max-height:none;min-height:0;max-width:none;border-radius:15px}
+#callOverlay.video-mode .video-stage #localPreview #localVideo,#callOverlay.video-mode .video-stage #remotePreview #remoteSmallVideo{position:absolute;inset:0;width:100%;height:100%;min-width:0;min-height:0;max-width:none;max-height:none;object-fit:cover;object-position:center;display:block;border:0;border-radius:0}
+#callOverlay.video-mode:not(.self-large) .video-stage #localPreview.positioned,#callOverlay.video-mode.self-large .video-stage #remotePreview.positioned{left:var(--preview-x);top:var(--preview-y);right:auto;bottom:auto}
+#callOverlay.video-mode.self-large .video-stage #localPreview{inset:0;width:100%;height:100%;aspect-ratio:auto;border:0;border-radius:0;box-shadow:none;z-index:2}
+@media(max-width:380px){#callOverlay.video-mode .call-actions{gap:10px}}
