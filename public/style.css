@@ -44,3 +44,5 @@ body{background:radial-gradient(ellipse at 50% 0%,#49202d,transparent 55%),#190d
 #callOverlay.video-mode #remoteVideo,#callOverlay.video-mode #remotePreview #remoteSmallVideo{-webkit-transform:scaleX(-1);transform:scaleX(-1)}
 #callOverlay.video-mode #localPreview #localVideo:not(.rear-camera){-webkit-transform:scaleX(-1);transform:scaleX(-1)}
 #callOverlay.video-mode #localPreview #localVideo.rear-camera{-webkit-transform:none;transform:none}
+
+.location-card p{font-size:13px;line-height:1.5}.location-card #locationStatus{color:#f3b7c5;font-weight:650}.location-row{margin:10px 0;padding:12px;border:1px solid #784653;border-radius:12px}.location-row a{color:#f5bdcb;text-decoration:underline}.location-card .primary:disabled{opacity:.45}

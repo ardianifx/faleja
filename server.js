@@ -14,6 +14,12 @@ function validSubscription(s){try{const u=new URL(s.endpoint);const h=u.hostname
 function removeEndpoint(endpoint){for(const u of Object.keys(db.pushSubscriptions)){db.pushSubscriptions[u]=db.pushSubscriptions[u].filter(s=>s.endpoint!==endpoint)}}
 async function notifyMessage(u,payload={kind:'message'},ttl=3600){if(!pushEnabled)return;const subscriptions=(db.pushSubscriptions[u]||[]).slice();await Promise.allSettled(subscriptions.map(async s=>{try{await webpush.sendNotification(s,JSON.stringify(payload),{TTL:ttl,urgency:'high',timeout:10000})}catch(e){if([404,410].includes(e.statusCode)){db.pushSubscriptions[u]=(db.pushSubscriptions[u]||[]).filter(x=>x.endpoint!==s.endpoint);try{await save()}catch(err){console.error('Push cleanup failed',err.message)}}else console.warn('Push delivery error',e.statusCode||e.code||'unknown')}}))}
 const streams=new Map(), calls=new Map();
+const locationShares=new Map();
+const locationAdmin=String(process.env.LOCATION_ADMIN_USERNAME||'').trim().toLowerCase();
+const locationDuration=15*60*1000,locationFreshness=90*1000;
+const isLocationAdmin=u=>Boolean(locationAdmin&&u===locationAdmin);
+function activeLocation(u){const entry=locationShares.get(u);if(entry&&entry.until>Date.now())return entry;locationShares.delete(u);return null}
+setInterval(()=>{for(const u of locationShares.keys())activeLocation(u)},30000).unref();
 db.sessions ||= {};
 const digest=s=>crypto.createHash('sha256').update(s).digest('hex');
 const CALL_TTL=60000;
@@ -62,7 +68,7 @@ const attempts=new Map();
 const server=http.createServer(async(req,res)=>{try{
  const url=new URL(req.url,'http://local'), p=url.pathname, method=req.method;
  if(storageFailed)return json(res,503,{error:'Ruajtja nuk është e disponueshme. Provo përsëri më vonë.'});
- res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Permissions-Policy','camera=(self), microphone=(self), picture-in-picture=(self)');
+ res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Permissions-Policy','camera=(self), microphone=(self), picture-in-picture=(self), geolocation=(self)');
  if(method==='POST'&&p.startsWith('/api/')&&p!=='/api/media/upload'&&!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'Kërkohet formati JSON.'});
  if(method==='POST'&&['/api/register','/api/login'].includes(p)){
   const ip=req.socket.remoteAddress;let a=attempts.get(ip);if(!a||a.until<Date.now())a={count:0,until:Date.now()+60000};a.count++;attempts.set(ip,a);if(a.count>30)return json(res,429,{error:'Provo përsëri pas një minute.'});
@@ -74,7 +80,7 @@ const server=http.createServer(async(req,res)=>{try{
  }
  if(p.startsWith('/api/')){
   const u=user(req);if(!u)return json(res,401,{error:'Kyçu fillimisht.'});
-  if(p==='/api/me'&&method==='GET')return json(res,200,{username:u,avatarVersion:avatarVersion(u),iceServers:process.env.ICE_SERVERS?JSON.parse(process.env.ICE_SERVERS):[{urls:'stun:stun.l.google.com:19302'}]});
+  if(p==='/api/me'&&method==='GET')return json(res,200,{username:u,avatarVersion:avatarVersion(u),locationAdmin:isLocationAdmin(u),locationRecipient:locationAdmin||null,iceServers:process.env.ICE_SERVERS?JSON.parse(process.env.ICE_SERVERS):[{urls:'stun:stun.l.google.com:19302'}]});
   if(p==='/api/profile/photo'&&method==='POST'){
    const b=await body(req);if(typeof b.photo!=='string'||b.photo.length>90000||!/^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(b.photo))return json(res,400,{error:'Fotografia nuk është e vlefshme.'});
    const bytes=Buffer.from(b.photo,'base64');if(bytes.length>65536||!mediaSignature(bytes,'image/jpeg')||bytes[bytes.length-2]!==255||bytes[bytes.length-1]!==217)return json(res,400,{error:'Zgjidh një fotografi tjetër.'});
@@ -88,7 +94,25 @@ const server=http.createServer(async(req,res)=>{try{
    const avatar=db.users[target]?.avatar;if(!avatar||avatar.version!==url.searchParams.get('v'))return json(res,404,{error:'Fotografia nuk u gjet.'});
    const bytes=Buffer.from(avatar.data,'base64');res.writeHead(200,{'Content-Type':'image/jpeg','Content-Length':bytes.length,'Cache-Control':'private, no-store','Content-Disposition':'inline'});return res.end(bytes);
   }
-  if(p==='/api/logout'&&method==='POST'){delete db.sessions[digest(token(req))];await save();res.setHeader('Set-Cookie','fl_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');return json(res,200,{ok:true})}
+  if(p==='/api/location/start'&&method==='POST'){
+   if(!locationAdmin||!Object.hasOwn(db.users,locationAdmin))return json(res,503,{error:'Administratori i lokacionit nuk është konfiguruar.'});
+   const b=await body(req);if(b.consent!==true||b.recipient!==locationAdmin)return json(res,400,{error:'Duhet të pranosh ndarjen me administratorin.'});
+   const entry={until:Date.now()+locationDuration,token:crypto.randomUUID(),position:null};locationShares.set(u,entry);return json(res,200,{until:entry.until,token:entry.token});
+  }
+  if(p==='/api/location/update'&&method==='POST'){
+   const b=await body(req),entry=activeLocation(u);
+   if(!entry||entry.token!==b.token)return json(res,409,{error:'Ndarja ka përfunduar.'});
+   if(!Number.isFinite(b.lat)||!Number.isFinite(b.lng)||!Number.isFinite(b.accuracy)||b.lat< -90||b.lat>90||b.lng< -180||b.lng>180||b.accuracy<0||b.accuracy>100000)return json(res,400,{error:'Lokacion i pavlefshëm.'});
+   if(!entry.position||Date.now()-entry.position.at>=3000)entry.position={lat:b.lat,lng:b.lng,accuracy:b.accuracy,at:Date.now()};
+   return json(res,200,{ok:true});
+  }
+  if(p==='/api/location/stop'&&method==='POST'){locationShares.delete(u);return json(res,200,{ok:true})}
+  if(p==='/api/location/admin'&&method==='GET'){
+   if(!isLocationAdmin(u))return json(res,403,{error:'Vetëm administratori i autorizuar ka qasje.'});
+   const rows=[];for(const username of locationShares.keys()){const entry=activeLocation(username);if(entry?.position&&Date.now()-entry.position.at<=locationFreshness)rows.push({username,...entry.position,until:entry.until})}
+   return json(res,200,rows);
+  }
+  if(p==='/api/logout'&&method==='POST'){locationShares.delete(u);delete db.sessions[digest(token(req))];await save();res.setHeader('Set-Cookie','fl_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');return json(res,200,{ok:true})}
   if(p==='/api/push/key'&&method==='GET')return json(res,200,{enabled:pushEnabled,key:pushEnabled?pushKey:null});
   if(p==='/api/push/subscribe'&&method==='POST'){if(!pushEnabled)return json(res,503,{error:'Njoftimet ende nuk janë gati.'});const s=await body(req);if(!validSubscription(s))return json(res,400,{error:'Abonim i pavlefshëm për njoftime.'});removeEndpoint(s.endpoint);db.pushSubscriptions[u]=[...(db.pushSubscriptions[u]||[]).slice(-9),{endpoint:s.endpoint,keys:{p256dh:s.keys.p256dh,auth:s.keys.auth}}];await save();return json(res,200,{ok:true})}
   if(p==='/api/push/unsubscribe'&&method==='POST'){const b=await body(req);db.pushSubscriptions[u]=(db.pushSubscriptions[u]||[]).filter(s=>s.endpoint!==b.endpoint);await save();return json(res,200,{ok:true})}
