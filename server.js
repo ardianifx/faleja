@@ -15,7 +15,13 @@ function loveState(c,u){const l=c.love||{opened:0,lastDay:null,lastBy:null};cons
 const coupleData=u=>{const c=coupleOf(u);return c?{partner:c.members.find(x=>x!==u),since:c.since||'',events:c.events||[],love:loveState(c,u)}:null};
 function validSubscription(s){try{const u=new URL(s.endpoint);const h=u.hostname;return u.protocol==='https:'&&!u.port&&!u.username&&!u.password&&!u.hash&&s.endpoint.length<=2048&&(h==='fcm.googleapis.com'||h==='updates.push.services.mozilla.com'||h==='web.push.apple.com'||h.endsWith('.push.apple.com')||h==='notify.windows.com'||h.endsWith('.notify.windows.com'))&&typeof s.keys?.p256dh==='string'&&/^[A-Za-z0-9_-]{87}$/.test(s.keys.p256dh)&&typeof s.keys?.auth==='string'&&/^[A-Za-z0-9_-]{22}$/.test(s.keys.auth)}catch{return false}}
 function removeEndpoint(endpoint){for(const u of Object.keys(db.pushSubscriptions)){db.pushSubscriptions[u]=db.pushSubscriptions[u].filter(s=>s.endpoint!==endpoint)}}
-async function notifyMessage(u,payload={kind:'message'},ttl=3600){if(!pushEnabled)return;const subscriptions=(db.pushSubscriptions[u]||[]).slice();await Promise.allSettled(subscriptions.map(async s=>{try{await webpush.sendNotification(s,JSON.stringify(payload),{TTL:ttl,urgency:'high',timeout:10000})}catch(e){if([404,410].includes(e.statusCode)){db.pushSubscriptions[u]=(db.pushSubscriptions[u]||[]).filter(x=>x.endpoint!==s.endpoint);try{await save()}catch(err){console.error('Push cleanup failed',err.message)}}else console.warn('Push delivery error',e.statusCode||e.code||'unknown')}}))}
+const chatPushPending=new Map();
+async function notifyMessage(u,payload={kind:'message'},ttl=3600){if(!pushEnabled)return;let subscriptions=(db.pushSubscriptions[u]||[]).slice();
+ if(subscriptions.length&&['message','missyou'].includes(payload.kind)&&typeof payload.messageId==='string'&&streams.get(u)?.size){
+  const key=u+':'+payload.messageId, pending={endpoints:new Set(subscriptions.map(s=>s.endpoint)),ack:new Set()};chatPushPending.set(key,pending);
+  try{await new Promise(resolve=>setTimeout(resolve,1200));subscriptions=(db.pushSubscriptions[u]||[]).filter(s=>!pending.ack.has(s.endpoint));}finally{chatPushPending.delete(key)}
+ }
+ await Promise.allSettled(subscriptions.map(async s=>{try{await webpush.sendNotification(s,JSON.stringify(payload),{TTL:ttl,urgency:'high',timeout:10000})}catch(e){if([404,410].includes(e.statusCode)){db.pushSubscriptions[u]=(db.pushSubscriptions[u]||[]).filter(x=>x.endpoint!==s.endpoint);try{await save()}catch(err){console.error('Push cleanup failed',err.message)}}else console.warn('Push delivery error',e.statusCode||e.code||'unknown')}}))}
 const streams=new Map(), calls=new Map();
 db.sessions ||= {};
 const digest=s=>crypto.createHash('sha256').update(s).digest('hex');
@@ -92,6 +98,11 @@ const server=http.createServer(async(req,res)=>{try{
    const bytes=Buffer.from(avatar.data,'base64');res.writeHead(200,{'Content-Type':'image/jpeg','Content-Length':bytes.length,'Cache-Control':'private, no-store','Content-Disposition':'inline'});return res.end(bytes);
   }
   if(p==='/api/logout'&&method==='POST'){delete db.sessions[digest(token(req))];await save();res.setHeader('Set-Cookie','fl_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');return json(res,200,{ok:true})}
+  if(p==='/api/push/chat-visible'&&method==='POST'){
+   const b=await body(req);if(typeof b.messageId!=='string'||typeof b.endpoint!=='string'||b.endpoint.length>2048)return json(res,400,{error:'Kërkesë e pavlefshme.'});
+   const pending=chatPushPending.get(u+':'+b.messageId);if(pending?.endpoints.has(b.endpoint)&&(db.pushSubscriptions[u]||[]).some(s=>s.endpoint===b.endpoint))pending.ack.add(b.endpoint);
+   return json(res,200,{ok:true});
+  }
   if(p==='/api/push/key'&&method==='GET')return json(res,200,{enabled:pushEnabled,key:pushEnabled?pushKey:null});
   if(p==='/api/push/subscribe'&&method==='POST'){if(!pushEnabled)return json(res,503,{error:'Njoftimet ende nuk janë gati.'});const s=await body(req);if(!validSubscription(s))return json(res,400,{error:'Abonim i pavlefshëm për njoftime.'});removeEndpoint(s.endpoint);db.pushSubscriptions[u]=[...(db.pushSubscriptions[u]||[]).slice(-9),{endpoint:s.endpoint,keys:{p256dh:s.keys.p256dh,auth:s.keys.auth}}];await save();return json(res,200,{ok:true})}
   if(p==='/api/push/unsubscribe'&&method==='POST'){const b=await body(req);db.pushSubscriptions[u]=(db.pushSubscriptions[u]||[]).filter(s=>s.endpoint!==b.endpoint);await save();return json(res,200,{ok:true})}
